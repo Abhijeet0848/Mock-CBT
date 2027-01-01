@@ -22,15 +22,59 @@ export function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function BrandMark({ size = 'md', brand = 'EXAM', sub = 'CBT' }) {
-  const dims = size === 'sm' ? 'h-9 w-9 text-[9px]' : 'h-10 w-10 text-[10px]';
-  const top = String(brand || 'EXAM').trim().toUpperCase().slice(0, 4) || 'EXAM';
+export function BrandMark({ size = 'md', brand = 'EXAM' }) {
+  const dims = size === 'sm' ? 'h-9 w-9' : 'h-10 w-10';
+  const label = String(brand || 'MockSetu').trim() || 'MockSetu';
   return (
     <span
-      className={`${dims} inline-flex shrink-0 flex-col items-center justify-center rounded-[10px] bg-white font-extrabold leading-[1.15] tracking-tight text-[#0b1f3a] shadow-[0_2px_8px_rgba(0,0,0,0.16)]`}
+      title={`${label} CBT`}
+      className={`${dims} inline-flex shrink-0 items-center justify-center rounded-[12px] shadow-[0_3px_12px_rgba(0,0,0,0.28)] transition-transform duration-150 group-hover:scale-105`}
     >
-      <span>{top}</span>
-      <span className="text-[#d97706]">{sub}</span>
+      <svg
+        viewBox="0 0 64 64"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className="h-full w-full"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="brand-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#173866" />
+            <stop offset="100%" stopColor="#071426" />
+          </linearGradient>
+          <linearGradient id="brand-accent" x1="30" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#fde68a" />
+            <stop offset="50%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#d97706" />
+          </linearGradient>
+        </defs>
+        <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#brand-bg)" />
+        <rect
+          x="2.75"
+          y="2.75"
+          width="58.5"
+          height="58.5"
+          rx="15.25"
+          stroke="#ffffff"
+          strokeOpacity="0.18"
+          strokeWidth="1.5"
+        />
+        <path
+          d="M16 45 V21 L27.5 34.5 L34.5 26.5"
+          stroke="#ffffff"
+          strokeWidth="5.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M34.5 26.5 L48 19 V45"
+          stroke="url(#brand-accent)"
+          strokeWidth="5.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="48" cy="19" r="3.2" fill="#34d399" />
+      </svg>
     </span>
   );
 }

@@ -14,6 +14,7 @@ import Icon from './Icons.jsx';
 import { BrandMark, EmptyState, PageHeader, ProgressBar } from './ui.jsx';
 
 const OPTION_KEYS = ['A', 'B', 'C', 'D'];
+const OPTION_LABELS = { A: 'A', B: 'B', C: 'C', D: 'D' };
 
 function formatTime(totalSeconds) {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -205,6 +206,37 @@ export default function MockTestPage({
     }
   }, [initialRetakeQuestions, beginExam, onClearRetake, cfg]);
 
+  const submitExam = useCallback(
+    (isAutoSubmit = false) => {
+      if (submittedRef.current) return;
+      if (!isAutoSubmit) {
+        const confirmed = window.confirm(
+          'Are you sure you want to submit the mock test?'
+        );
+        if (!confirmed) return;
+      }
+      submittedRef.current = true;
+
+      const {
+        examQuestions: qs,
+        answers: ans,
+        timeLeft: remaining,
+        totalDurationSec: totalSec,
+      } = latestStateRef.current;
+
+      const timeTakenSeconds = Math.max(0, totalSec - remaining);
+      saveActiveAttempt(null);
+      try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch {}
+      onFinishTest({
+        questions: qs,
+        answers: ans,
+        timeTakenSeconds,
+        submittedAt: new Date().toISOString(),
+        examConfig: cfg,
+      });
+    },
+    [onFinishTest, cfg]
+  );
   // Strict exam mode: fullscreen + no copy/paste/context menu/selection shortcuts
   useEffect(() => {
     if (!started) return;
@@ -260,37 +292,6 @@ export default function MockTestPage({
     };
   }, [started, submitExam]);
 
-  const submitExam = useCallback(
-    (isAutoSubmit = false) => {
-      if (submittedRef.current) return;
-      if (!isAutoSubmit) {
-        const confirmed = window.confirm(
-          'Are you sure you want to submit the mock test?'
-        );
-        if (!confirmed) return;
-      }
-      submittedRef.current = true;
-
-      const {
-        examQuestions: qs,
-        answers: ans,
-        timeLeft: remaining,
-        totalDurationSec: totalSec,
-      } = latestStateRef.current;
-
-      const timeTakenSeconds = Math.max(0, totalSec - remaining);
-      saveActiveAttempt(null);
-      try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch {}
-      onFinishTest({
-        questions: qs,
-        answers: ans,
-        timeTakenSeconds,
-        submittedAt: new Date().toISOString(),
-        examConfig: cfg,
-      });
-    },
-    [onFinishTest, cfg]
-  );
 
   // Countdown timer (respects Pause)
   useEffect(() => {
@@ -744,13 +745,13 @@ export default function MockTestPage({
               </button>
 
               {/* Dark Timer Box */}
-              <div className="flex items-center gap-2.5 rounded-[10px] border border-white/12 bg-[#061224]/90 px-3 py-1.5 shadow-inner">
-                <span className={`h-2 w-2 rounded-full ${paused ? 'bg-amber-400' : isLowTime ? 'bg-rose-500 animate-pulse' : 'bg-emerald-400 animate-pulse-dot'}`} />
+              <div className="flex items-center gap-3 rounded-[12px] border border-white/12 bg-[#061224]/95 px-4 py-2 shadow-inner">
+                <span className={`h-2.5 w-2.5 rounded-full ${paused ? 'bg-amber-400' : isLowTime ? 'bg-rose-500 animate-pulse' : 'bg-emerald-400 animate-pulse-dot'}`} />
                 <div className="leading-none">
-                  <span className="block text-[9px] font-bold uppercase tracking-[0.14em] text-slate-400">Time Left</span>
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-300">Time Left</span>
                   <span
-                    className={`num font-mono text-base font-bold tracking-wider ${
-                      paused ? 'text-amber-400' : isLowTime ? 'text-rose-400' : 'text-emerald-400'
+                    className={`num mt-1 block font-mono text-xl font-extrabold tracking-wider sm:text-2xl ${
+                      paused ? 'text-amber-400' : isLowTime ? 'text-rose-400' : 'text-emerald-300'
                     }`}
                   >
                     {formatTime(timeLeft)}
@@ -882,7 +883,7 @@ export default function MockTestPage({
           />
 
           {/* Question Body & Options */}
-          <div className="flex-1 px-5 py-6 sm:px-8">
+          <div className="flex-1 px-5 py-6 sm:px-8 lg:px-10">
             {paused ? (
               <div className="flex min-h-[320px] flex-col items-center justify-center rounded-[14px] border-2 border-dashed border-amber-300 bg-amber-50/60 p-8 text-center animate-pop-in">
                 <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
@@ -918,7 +919,7 @@ export default function MockTestPage({
                           />
                         </div>
                       ) : (
-                        <p className="max-h-48 overflow-y-auto whitespace-pre-line text-sm leading-relaxed text-slate-800">
+                        <p className="max-h-56 overflow-y-auto whitespace-pre-line text-sm leading-relaxed text-slate-800 sm:text-[15px]">
                           {passages[currentQuestion.passageId].text}
                         </p>
                       )}
@@ -926,25 +927,28 @@ export default function MockTestPage({
                   </div>
                 )}
 
-                {currentQuestion.questionImages && currentQuestion.questionImages.length > 0 ? (
-                  <div className="space-y-3">
-                    {currentQuestion.questionImages.map((src, i) => (
-                      <div key={i} className="overflow-x-auto rounded-[12px] border border-slate-200 bg-white p-2">
-                        <img
-                          src={src}
-                          alt={`Question ${currentQuestion.questionNumber || currentIndex + 1} part ${i + 1}`}
-                          className="max-w-full h-auto"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-base font-medium leading-[1.75] text-slate-900 sm:text-[17px]">
-                    {currentQuestion.text}
-                  </p>
-                )}
+                <div className="rounded-[14px] border border-slate-200 bg-slate-50/70 p-5 sm:p-6">
+                  <p className="mb-3 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Question</p>
+                  {currentQuestion.questionImages && currentQuestion.questionImages.length > 0 ? (
+                    <div className="space-y-3">
+                      {currentQuestion.questionImages.map((src, i) => (
+                        <div key={i} className="overflow-x-auto rounded-[12px] border border-slate-200 bg-white p-3">
+                          <img
+                            src={src}
+                            alt={`Question ${currentQuestion.questionNumber || currentIndex + 1} part ${i + 1}`}
+                            className="max-w-full h-auto"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="whitespace-pre-wrap text-[17px] font-medium leading-8 text-slate-900 sm:text-[19px]">
+                      {currentQuestion.text || <span className="text-slate-400 italic">Question text not available. Use question image/PDF context if present.</span>}
+                    </p>
+                  )}
+                </div>
 
-                <div className="mt-7 space-y-3">
+                <div className="mt-6 space-y-3">
                   {OPTION_KEYS.map((key, idx) => {
                     const optionText = currentQuestion.options[key];
                     if (!optionText) return null;
@@ -955,31 +959,26 @@ export default function MockTestPage({
                         key={key}
                         type="button"
                         onClick={() => selectOption(key)}
-                        className={`group flex w-full items-center gap-4 rounded-[12px] border px-4 py-3.5 text-left transition-all ${
+                        className={`group flex w-full items-start gap-4 rounded-[14px] border-2 px-4 py-4 text-left transition-all sm:px-5 ${
                           isSelected
-                            ? 'border-blue-600 bg-blue-50/80 shadow-[0_0_0_3px_rgba(37,99,235,0.1)]'
-                            : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/80'
+                            ? 'border-blue-600 bg-blue-50 shadow-[0_0_0_3px_rgba(37,99,235,0.10)]'
+                            : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50'
                         }`}
                       >
                         <span
-                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
                             isSelected ? 'border-blue-600 bg-blue-600' : 'border-slate-300 bg-white group-hover:border-blue-400'
                           }`}
                         >
-                          {isSelected && <span className="h-2 w-2 rounded-full bg-white" />}
+                          {isSelected && <span className="h-2.5 w-2.5 rounded-full bg-white" />}
                         </span>
-                        <span className="num flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[11px] font-bold text-slate-600">
-                          {idx + 1}
+                        <span className={`num flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 group-hover:bg-blue-100 group-hover:text-blue-700'}`}>
+                          {OPTION_LABELS[key]}
                         </span>
-                        <span className="min-w-0 flex-1 text-sm leading-snug text-slate-800 sm:text-[15px]">
-                          <span className="font-semibold text-slate-900">{OPTION_LABELS[key]}</span>
-                          {!currentQuestion.isImageQuestion && optionText !== OPTION_LABELS[key] && (
-                            <>
-                              {' '}<span className="text-slate-300">—</span> {optionText}
-                            </>
-                          )}
+                        <span className="min-w-0 flex-1 pt-0.5 text-[15px] leading-7 text-slate-800 sm:text-base">
+                          {!currentQuestion.isImageQuestion && optionText !== OPTION_LABELS[key] ? optionText : <span className="font-medium">{optionText}</span>}
                         </span>
-                        {isSelected && <Icon name="checkCircle" size={17} className="text-blue-600" />}
+                        {isSelected && <Icon name="checkCircle" size={18} className="mt-1 shrink-0 text-blue-600" />}
                       </button>
                     );
                   })}

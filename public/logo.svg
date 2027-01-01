@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ms-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#173866" />
+      <stop offset="100%" stop-color="#071426" />
+    </linearGradient>
+    <linearGradient id="ms-accent" x1="30" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="50%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#ms-bg)" />
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5" />
+  <!-- Geometric M / Bridge pillars -->
+  <path
+    d="M16 45 V21 L27.5 34.5 L34.5 26.5"
+    stroke="#ffffff"
+    stroke-width="5.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Golden right arch / checkmark wing -->
+  <path
+    d="M34.5 26.5 L48 19 V45"
+    stroke="url(#ms-accent)"
+    stroke-width="5.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Subtle emerald indicator dot -->
+  <circle cx="48" cy="19" r="3.2" fill="#34d399" />
+</svg>

@@ -14,7 +14,7 @@ const STEPS = [
   { icon: 'play', title: 'Start Test', desc: 'Timed CBT simulator' },
 ];
 
-export default function UploadPage({ onParsed, examConfig, onSaveExamConfig, onGoToSetup }) {
+export default function UploadPage({ onParsed, examConfig, onSaveExamConfig, onGoToSetup, existingPreviewCount = 0 }) {
   const [paperFile, setPaperFile] = useState(null);
   const [keyFile, setKeyFile] = useState(null);
   const [enableOcr, setEnableOcr] = useState(true);

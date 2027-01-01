@@ -583,7 +583,7 @@ function cleanNoiseLines(pageObjects) {
     /^\d{1,2}[/.]\d{1,2}[/.]\d{2,4}(?:\s*,?\s*\d{1,2}:\d{2}(?::\d{2})?)?(?:\s*(?:am|pm))?$/i;
   // NTA CBT screenshot metadata / browser header noise (never part of a question stem)
   const cbtMetadataLinePattern =
-    /^(?:options?\s*[1-4]\s*[.:)\-]?\s*[1-4]\s*$|question\s*type\s*[:\-]|option\s*[1-4]\s*id\s*[:\-]|status\s*[:\-]|chosen\s*option\s*[:\-]|correct\s*marks\s*[:\-]|marks\s*[:\-]|candidate\s*[:\-]|test\s*date\s*[:\-]|time\s*left\s*[:\-]|instructions?\s*[:\-])/i;
+    /^(?:options?\s*[1-4]\s*[.:)\-]?\s*[1-4]\s*$|question\s*type\s*[:\-]|option\s*[1-4]\s*(?:id|[i1l|]d|[i1l|]0)\s*[:\-]|status\s*[:\-]|chosen\s*option\s*[:\-]|correct\s*marks\s*[:\-]|marks\s*[:\-]|candidate\s*[:\-]|test\s*date\s*[:\-]|time\s*left\s*[:\-]|instructions?\s*[:\-])/i;
   const examCodePattern =
     /^(paper\s*[-–]?\s*[i1v2]+|code\s*[:\-]?\s*[a-z0-9\-]+|set\s*[:\-]?\s*[a-z0-9]+)$/i;
   const strayPunctuationPattern = /^[\s\-_=*~•·.,:;|\\\/\[\]{}()<>]+$/;
@@ -654,13 +654,16 @@ function extractQuestionId(blockText) {
 function stripMetadataNoise(text) {
   return text
     .replace(/(?:Question\s*ID|Q\.?\s*ID|QID)\s*[:\-]?\s*[A-Z0-9]{4,20}/gi, '')
-    .replace(/Option\s*[1-4]\s*ID\s*[:\-]?\s*[A-Z0-9]{4,20}/gi, '')
+    .replace(/Option\s*[1-4]\s*(?:ID|[I1l|]D|[I1l|]0)\s*[:\-]?\s*[A-Z0-9]{4,20}/gi, '')
+    .replace(/^\s*Options?\s*[1-4]\s*[.:)\-]?\s*[1-4]\s*$/gim, '')
+    .replace(/^\s*[1-4]\s*[.)]\s*[1-4]\s*$/gim, '')
     .replace(/Options?\s*[1-4]\s*[.:)\-]?\s*[1-4]\b/gi, '')
-    .replace(/Question\s*Type\s*[:\-]?\s*MCQ/gi, '')
-    .replace(/Correct\s*Marks\s*[:\-]?\s*[+\-]?\d+/gi, '')
-    .replace(/Marks\s*[:\-]?\s*[+\-]?\d+/gi, '')
-    .replace(/Status\s*[:\-]?\s*(?:Answered|Not\s*Answered|Marked\s*For\s*Review)/gi, '')
-    .replace(/Chosen\s*Option\s*[:\-]?\s*[A-D1-4]/gi, '')
+    .replace(/Question\s*Type\s*[:\-]?\s*\S+/gi, '')
+    .replace(/Correct\s*Marks\s*[:\-]?\s*[+\-]?\d+(?:\.\d+)?/gi, '')
+    .replace(/Marks\s*[:\-]?\s*[+\-]?\d+(?:\.\d+)?/gi, '')
+    .replace(/Status\s*[:\-]?\s*(?:Answered|Not\s*Answered|Marked\s*For\s*Review|Not\s*Visited)/gi, '')
+    .replace(/Chosen\s*Option\s*[:\-]?\s*[A-D1-4\-]*/gi, '')
+    .replace(/SubQuestion\s*No\s*[:\-]?\s*\d{1,3}/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -848,6 +851,257 @@ function isNtaDigiLmPaper(pages) {
 }
 
 /**
+ * Detect whether a PDF is an NTA DigiLM Candidate Response Sheet:
+ * "Q.1 ... Options 1. 1 ... Question Type : MCQ ... Question ID : 6119872158"
+ * where the question stem, tables, math formulas, and options 1–4 are embedded images.
+ */
+function isNtaResponseSheet(pages) {
+  for (const p of pages.slice(0, 10)) {
+    const joined = p.lines.join('\n');
+    if (
+      /\bQ\.?\s*\d{1,3}\b/.test(joined) &&
+      /Question\s+ID\s*:\s*\d{6,}/i.test(joined) &&
+      (/Options\s+1\.\s*1/i.test(joined) || /Option\s+1\s+ID\s*:/i.test(joined))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Fast, zero-OCR parser for NTA DigiLM Candidate Response Sheet PDFs.
+ * Preserves math formulas, Hindi/English text, tables, and diagrams by cropping
+ * the exact question & comprehension regions from each page using PDF coordinates.
+ */
+async function parseNtaResponseSheet(file, options = {}, existingPdf = null) {
+  const { startPage = null, endPage = null, onProgress = null, signal = null } = options;
+  const pdf =
+    existingPdf ||
+    (await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise);
+
+  const firstPage = startPage ? Math.max(1, Math.min(pdf.numPages, Number(startPage))) : 1;
+  const lastPage = endPage ? Math.max(firstPage, Math.min(pdf.numPages, Number(endPage))) : pdf.numPages;
+  const totalPagesToProcess = lastPage - firstPage + 1;
+  const startedAt = Date.now();
+
+  if (onProgress) {
+    onProgress({
+      label: 'NTA Response Sheet Crop',
+      pageNumber: firstPage,
+      currentPage: 0,
+      totalPages: totalPagesToProcess,
+      totalPdfPages: pdf.numPages,
+      usingOcr: false,
+      elapsedMs: 0,
+      etaMs: null,
+      ocrWorkers: 0,
+    });
+  }
+
+  const CROP_SCALE = 1.6;
+  const seenQIds = new Set();
+  const questions = [];
+  const rawCompList = []; // { qNo, imageUrl, pageNumber }
+
+  const qMarkerRe = /^Q\.?\s*(\d{1,3})\b/;
+  const optStartRe = /^Options\s+1\./i;
+  const qidRe = /^Question\s+ID\s*:\s*(\d{6,14})/i;
+  const optIdRe = /^Option\s+([1-4])\s+ID\s*:\s*(\d{6,14})/i;
+  const compRe = /^Comprehension\s*:?$/i;
+  const subQRe = /^SubQuestion\s+No\s*:\s*(\d{1,3})/i;
+
+  for (let pageNum = firstPage; pageNum <= lastPage; pageNum++) {
+    if (signal?.aborted) {
+      const err = new Error('Parsing cancelled.');
+      err.name = 'AbortError';
+      throw err;
+    }
+
+    const page = await pdf.getPage(pageNum);
+    const { lines } = await getPositionedLinesForPage(page);
+
+    const markers = [];
+    for (let i = 0; i < lines.length; i++) {
+      const txt = lines[i].text;
+      if (compRe.test(txt)) {
+        markers.push({ type: 'comprehension', index: i, y: lines[i].y });
+      } else if (subQRe.test(txt)) {
+        const sm = txt.match(subQRe);
+        markers.push({ type: 'subquestion', index: i, y: lines[i].y, qNo: parseInt(sm[1], 10) });
+      } else if (qMarkerRe.test(txt)) {
+        const qm = txt.match(qMarkerRe);
+        const qNo = parseInt(qm[1], 10);
+        if (qNo >= 1 && qNo <= 150) {
+          markers.push({ type: 'question', index: i, y: lines[i].y, qNo });
+        }
+      } else if (optStartRe.test(txt)) {
+        markers.push({ type: 'options', index: i, y: lines[i].y });
+      }
+    }
+
+    const hasQuestions = markers.some((m) => m.type === 'question');
+    let canvas = null;
+    try {
+      if (hasQuestions) {
+        canvas = await renderPageToCanvas(page, CROP_SCALE);
+      }
+
+      for (let mIdx = 0; mIdx < markers.length; mIdx++) {
+        const m = markers[mIdx];
+
+        if (m.type === 'comprehension' && canvas) {
+          const nextSub = markers
+            .slice(mIdx + 1)
+            .find((x) => x.type === 'subquestion' || x.type === 'question');
+          if (nextSub) {
+            const topY = m.y - 4;
+            const bottomY = nextSub.y + 12;
+            const compImg = cropCanvasRegion(canvas, page, topY, bottomY, CROP_SCALE, 10, 12);
+            if (compImg) {
+              rawCompList.push({
+                qNo: nextSub.qNo,
+                imageUrl: compImg,
+                pageNumber: pageNum,
+              });
+            }
+          }
+          continue;
+        }
+
+        if (m.type === 'question') {
+          const nextOpt = markers
+            .slice(mIdx + 1)
+            .find((x) => x.type === 'options' || x.type === 'question');
+          const nextBoundary = markers
+            .slice(mIdx + 1)
+            .find((x) => x.type === 'question' || x.type === 'comprehension');
+
+          const metaStartIdx = nextOpt && nextOpt.type === 'options' ? nextOpt.index : m.index + 1;
+          const metaEndIdx = nextBoundary ? nextBoundary.index : lines.length;
+
+          let qid = '';
+          const optionIds = [];
+          for (let j = metaStartIdx; j < metaEndIdx; j++) {
+            const t = lines[j].text;
+            const qidm = t.match(qidRe);
+            if (qidm) qid = qidm[1];
+            const om = t.match(optIdRe);
+            if (om) optionIds[parseInt(om[1], 10) - 1] = om[2];
+          }
+
+          const uniqueKey = qid || `qno-${m.qNo}`;
+          if (seenQIds.has(uniqueKey)) continue;
+          seenQIds.add(uniqueKey);
+
+          const topY = m.y + 11;
+          const bottomY =
+            nextOpt && nextOpt.type === 'options' ? nextOpt.y + 12 : 24;
+          const imgUrl = canvas
+            ? cropCanvasRegion(canvas, page, topY, bottomY, CROP_SCALE, 10, 12)
+            : null;
+
+          questions.push({
+            questionNumber: m.qNo,
+            questionId: qid,
+            paper: getPaperForQuestion(m.qNo),
+            text: `Question ${m.qNo} (see embedded question image)`,
+            options: {
+              A: 'Option 1',
+              B: 'Option 2',
+              C: 'Option 3',
+              D: 'Option 4',
+            },
+            optionIds,
+            detectedOptionCount: 4,
+            pageNumber: pageNum,
+            passageId: null,
+            questionImages: imgUrl ? [imgUrl] : [],
+            isImageQuestion: true,
+          });
+        }
+      }
+    } finally {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+
+    if (onProgress) {
+      const done = pageNum - firstPage + 1;
+      const elapsedMs = Date.now() - startedAt;
+      const etaMs = done >= 2 ? Math.round((elapsedMs / done) * (totalPagesToProcess - done)) : null;
+      onProgress({
+        label: 'NTA Response Sheet Crop',
+        pageNumber: pageNum,
+        currentPage: done,
+        totalPages: totalPagesToProcess,
+        totalPdfPages: pdf.numPages,
+        usingOcr: false,
+        elapsedMs,
+        etaMs,
+        ocrWorkers: 0,
+      });
+    }
+  }
+
+  // Group contiguous comprehension questions into shared passages (e.g. 1–5, 46–50, 141–145, 146–150)
+  const passages = {};
+  if (rawCompList.length > 0) {
+    rawCompList.sort((a, b) => a.qNo - b.qNo);
+    let groupStart = rawCompList[0];
+    let groupEnd = rawCompList[0];
+
+    const flushGroup = () => {
+      const pid = `P-${groupStart.qNo}-${groupEnd.qNo}`;
+      const knownMeta = KNOWN_PASSAGE_RANGES.find(
+        (r) => r.start === groupStart.qNo && r.end === groupEnd.qNo
+      );
+      passages[pid] = {
+        id: pid,
+        rangeStart: groupStart.qNo,
+        rangeEnd: groupEnd.qNo,
+        title: knownMeta ? knownMeta.label : `Passage (Q.${groupStart.qNo}–${groupEnd.qNo})`,
+        text: '',
+        imageUrl: groupStart.imageUrl,
+        pageNumber: groupStart.pageNumber,
+      };
+    };
+
+    for (let i = 1; i < rawCompList.length; i++) {
+      const cur = rawCompList[i];
+      // Split if non-consecutive or >5 questions in one group (e.g. 141–145 vs 146–150)
+      if (cur.qNo === groupEnd.qNo + 1 && cur.qNo - groupStart.qNo < 5) {
+        groupEnd = cur;
+      } else {
+        flushGroup();
+        groupStart = cur;
+        groupEnd = cur;
+      }
+    }
+    flushGroup();
+  }
+
+  for (const q of questions) {
+    q.passageId = findPassageIdForQuestion(q.questionNumber, passages);
+  }
+
+  questions.sort((a, b) => a.questionNumber - b.questionNumber);
+
+  return {
+    questions,
+    passages,
+    meta: {
+      totalPdfPages: pdf.numPages,
+      pagesParsed: totalPagesToProcess,
+      lowDensityPages: [],
+      mode: 'nta_response_sheet_crop',
+    },
+  };
+}
+
+/**
  * Compute exact Y-coordinates of text lines on a PDF.js page (PDF coordinate space, top = higher Y).
  */
 async function getPositionedLinesForPage(page) {
@@ -886,7 +1140,7 @@ async function getPositionedLinesForPage(page) {
  * Crop a horizontal slice [topPdfY, bottomPdfY] from a rendered PDF page canvas
  * and return a compressed JPEG data URL (keeps localStorage/memory lightweight).
  */
-function cropCanvasRegion(srcCanvas, page, topPdfY, bottomPdfY, scale, padTop = 0, padBottom = 6) {
+function cropCanvasRegion(srcCanvas, page, topPdfY, bottomPdfY, scale, padTop = 8, padBottom = 10) {
   const viewport = page.getViewport({ scale });
   const [, topPx] = viewport.convertToViewportPoint(0, topPdfY);
   const [, bottomPx] = viewport.convertToViewportPoint(0, bottomPdfY);
@@ -904,7 +1158,7 @@ function cropCanvasRegion(srcCanvas, page, topPdfY, bottomPdfY, scale, padTop = 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
   ctx.drawImage(srcCanvas, 0, yStartPx, srcCanvas.width, cropH, 0, 0, srcCanvas.width, cropH);
-  const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.85);
+  const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.92);
   cropCanvas.width = 0;
   cropCanvas.height = 0;
   return dataUrl;
@@ -1037,7 +1291,7 @@ async function parseNtaDigiLmPaper(file, options = {}, existingPdf = null) {
         const firstOpt = markers.find((m) => m.type === 'options');
         const nextQ = markers.find((m) => m.type === 'question');
         const endY = firstOpt ? firstOpt.y + 12 : nextQ ? nextQ.y + 14 : 24;
-        const contImg = cropCanvasRegion(canvas, page, pageHeight - 20, endY, CROP_SCALE, 0, 6);
+        const contImg = cropCanvasRegion(canvas, page, pageHeight - 20, endY, CROP_SCALE, 8, 12);
         if (contImg) {
           pendingQuestion.questionImages.push(contImg);
         }
@@ -1069,7 +1323,7 @@ async function parseNtaDigiLmPaper(file, options = {}, existingPdf = null) {
           // Tightly trim "Question Numbers : (A to B)" above and "Sub questions" below
           const topY = m.rangeY !== null && m.rangeY !== undefined ? m.rangeY - 5 : m.y - 26;
           const bottomY = nextSub ? nextSub.y + 16 : 20;
-          const imgUrl = canvas ? cropCanvasRegion(canvas, page, topY, bottomY, CROP_SCALE, 0, 0) : null;
+          const imgUrl = canvas ? cropCanvasRegion(canvas, page, topY, bottomY, CROP_SCALE, 10, 12) : null;
           const knownMeta = KNOWN_PASSAGE_RANGES.find(
             (r) => r.start === m.rangeStart && r.end === m.rangeEnd
           );
@@ -1098,7 +1352,7 @@ async function parseNtaDigiLmPaper(file, options = {}, existingPdf = null) {
           const opt = markers.slice(mIdx + 1).find((x) => x.type === 'options' || x.type === 'question');
           const endsOnThisPage = opt && opt.type === 'options';
           const bottomY = endsOnThisPage ? opt.y + 14 : 20;
-          const imgUrl = canvas ? cropCanvasRegion(canvas, page, topY, bottomY, CROP_SCALE, 0, 6) : null;
+          const imgUrl = canvas ? cropCanvasRegion(canvas, page, topY, bottomY, CROP_SCALE, 10, 12) : null;
 
           const optionIds = [];
           if (endsOnThisPage) {
@@ -1201,6 +1455,10 @@ export async function parseQuestionPaper(file, options = {}) {
       });
     }
 
+    if (isNtaResponseSheet(probePages)) {
+      return await parseNtaResponseSheet(file, options, pdf);
+    }
+
     // For DigiLM CBT PDFs, prefer normal text/OCR extraction when OCR is enabled
     // so question stems/options are captured as text (image-crop mode keeps IDs but not text).
     const preferOcrText = options.enableOcr !== false;
@@ -1224,9 +1482,9 @@ export async function parseQuestionPaper(file, options = {}) {
 
   // Tolerate OCR noise: standalone "Q.1" lines, "Q.No. 1", "Question 1", "O.1", "Q,1", "12 ."
   const qStartExplicit =
-    /^\s*(?:Question|Q\.?\s*No\.?)\s*[:\-.]?\s*(\d{1,3})\s*[.):\-]?(?:\s+(.*))?$/i;
+    /^\s*(?:Question|Q\.?\s*No\.?|SubQuestion\s*No\.?)\s*[:\-.]?\s*(\d{1,3})\s*[.):\-]?(?:\s+(.*))?$/i;
   const qStartPrefix =
-    /^\s*[QO]\s*[.,:]?\s*(\d{1,3})\s*[.):\-]?(?:\s+(.*))?$/i;
+    /^\s*[QO०]\s*[.,:]?\s*(\d{1,3})\s*[.):\-]?(?:\s+(.*))?$/i;
   const qStartDotParen = /^\s*(\d{1,3})\s*[.)](?:\s+(.*))?$/;
 
   const blocks = [];
@@ -1245,6 +1503,7 @@ export async function parseQuestionPaper(file, options = {}) {
 
     if (match) {
       const qNum = parseInt(match[1], 10);
+      const rest = (match[2] || '').trim();
       const isExplicit = Boolean(mExplicit || mPrefix);
       // Avoid confusing option lines 1)–4) inside an active question with a new question
       const looksLikeOptionReset =
@@ -1252,18 +1511,20 @@ export async function parseQuestionPaper(file, options = {}) {
         current &&
         qNum <= 4 &&
         current.questionNumber > 4;
+      // NTA answer-grid noise like "2.2", "3.3", "4.4" (dot form where remainder is just the same/small digit)
+      const looksLikeAnswerGridNoise = !isExplicit && /^[1-4]$/.test(rest) && qNum <= 4;
       const isSequentialOrExplicit =
         isExplicit ||
         !current ||
         (!looksLikeOptionReset && qNum >= current.questionNumber);
 
       // Anchor to plausible question numbers (avoids year numbers like 2024.)
-      if (qNum >= 1 && qNum <= MAX_QUESTION_NUMBER && isSequentialOrExplicit) {
+      if (!looksLikeAnswerGridNoise && qNum >= 1 && qNum <= MAX_QUESTION_NUMBER && isSequentialOrExplicit) {
         if (current) blocks.push(current);
         current = {
           questionNumber: qNum,
           pageNumber,
-          lines: match[2] ? [match[2].trim()] : [],
+          lines: rest ? [rest] : [],
         };
         continue;
       }

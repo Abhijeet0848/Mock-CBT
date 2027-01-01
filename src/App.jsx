@@ -333,6 +333,11 @@ export default function App() {
     setHistory(Array.isArray(updated) ? updated : []);
   }, []);
 
+  const handleClearHistory = useCallback(async () => {
+    const updated = await clearHistory();
+    setHistory(Array.isArray(updated) ? updated : []);
+  }, []);
+
   if (authChecking) {
     return <div className="min-h-screen grid place-items-center text-slate-500">Loading...</div>;
   }
